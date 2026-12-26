@@ -1,5 +1,5 @@
 
-name: Build SpaghettiRooter APK
+name: Build Spaghetti Rooter APK
 
 on:
   workflow_dispatch:
@@ -31,22 +31,22 @@ jobs:
           gradle-version: '8.7'
 
       - name: Prepare Android SDK
-        shell: bash
         run: |
           export ANDROID_HOME=/usr/local/lib/android/sdk
-          export ANDROID_SDK_ROOT=$ANDROID_HOME
           echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-34" "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
 
-      - name: Extract source
-        run: unzip -o Rooter-0.2.1-source.zip -d extracted
+      - name: Extract project
+        run: unzip -o Rooter-project.zip -d extracted
 
-      - name: Fix libsu dependency
+      - name: Locate Gradle project
         run: |
-          sed -i 's/5\.3\.1/5.3.0/g' extracted/Rooter/app/build.gradle.kts
+          find extracted -name settings.gradle.kts -o -name settings.gradle
 
       - name: Build APK
         working-directory: extracted/Rooter
