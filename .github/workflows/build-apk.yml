@@ -43,32 +43,31 @@ jobs:
             echo "No rooter zip found; using repository contents directly."
           fi
 
-      - name: Patch Gradle for JitPack
+      - name: Patch adb-kt coordinate and create JitPack init script
         shell: bash
         run: |
           set -euo pipefail
 
-          # 1) Add JitPack repository to settings.gradle(.kts)
-          SETTINGS=$(find extracted . -maxdepth 3 -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
-          if [[ -n "$SETTINGS" ]]; then
-            if ! grep -q "jitpack.io" "$SETTINGS"; then
-              if [[ "$SETTINGS" == *.kts ]]; then
-                echo 'maven { url = uri("https://jitpack.io") }' >> "$SETTINGS"
-              else
-                echo "maven { url 'https://jitpack.io' }" >> "$SETTINGS"
-              fi
-              echo "Added JitPack repository to $SETTINGS"
-            fi
-          fi
+          # Replace Maven Central coordinate with JitPack coordinate.
+          # Works for build.gradle(.kts) and version catalogs.
+          find . -type f \( -name '*.gradle' -o -name '*.gradle.kts' -o -name 'libs.versions.toml' \) -print0 |
+          while IFS= read -r -d '' f; do
+            sed -i 's/io\.github\.rhythmcache:adb-kt/com.github.rhythmcache:adb-kt/g' "$f" || true
+            sed -i -E '/[Aa][Dd][Bb].*[Kk][Tt]|rhythmcache/ s/1\.0\.0/v1.0.13/g' "$f" || true
+          done
 
-          # 2) Replace the adb-kt coordinate in all Gradle / version-catalog files
-          find extracted . -type f \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "libs.versions.toml" \) -print0 |
-            while IFS= read -r -d '' file; do
-              if grep -q "io.github.rhythmcache:adb-kt" "$file"; then
-                sed -i 's/io\.github\.rhythmcache:adb-kt:1\.0\.0/com.github.rhythmcache:adb-kt:v1.0.13/g' "$file"
-                echo "Patched adb-kt coordinate in $file"
-              fi
-            done
+          # Inject JitPack through an init script instead of appending
+          # invalid top-level Kotlin DSL to settings.gradle.kts.
+          cat > "$GITHUB_WORKSPACE/jitpack.init.gradle" <<'EOF'
+          gradle.settingsEvaluated { settings ->
+              settings.dependencyResolutionManagement.repositories {
+                  maven { url 'https://jitpack.io' }
+              }
+              settings.pluginManagement.repositories {
+                  maven { url 'https://jitpack.io' }
+              }
+          }
+          EOF
 
       - name: Locate Gradle project
         id: locate
@@ -95,10 +94,11 @@ jobs:
         working-directory: ${{ steps.locate.outputs.project_dir }}
         run: |
           set -euo pipefail
+          INIT="$GITHUB_WORKSPACE/jitpack.init.gradle"
           if [[ -f ./gradlew ]]; then
-            bash ./gradlew assembleDebug --stacktrace
+            bash ./gradlew --init-script "$INIT" assembleDebug --stacktrace
           else
-            gradle assembleDebug --stacktrace
+            gradle --init-script "$INIT" assembleDebug --stacktrace
           fi
 
       - name: Upload APK
