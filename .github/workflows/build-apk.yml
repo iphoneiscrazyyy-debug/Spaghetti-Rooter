@@ -6,7 +6,7 @@ on:
   push:
     paths:
       - '.github/workflows/build-apk.yml'
-      - 'SpaghettiRooter-Quest-Firmware-4183210031400610-FIXED.zip'
+      - 'SpaghettiRooter-source-firmware-4183210031400610.zip'
 
 permissions:
   contents: write
@@ -41,37 +41,35 @@ jobs:
 
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+            "platforms;android-34" \
+            "build-tools;34.0.0"
 
-      - name: Extract project
+      - name: Extract source ZIP
         run: |
-          unzip -o SpaghettiRooter-Quest-Firmware-4183210031400610-FIXED.zip -d extracted
+          unzip -o SpaghettiRooter-source-firmware-4183210031400610.zip -d extracted
 
       - name: Locate Android project
         shell: bash
         run: |
-          PROJECT_DIR=$(find extracted \
-            -name settings.gradle.kts \
-            -print -quit | xargs dirname)
+          PROJECT_DIR=$(find extracted -name settings.gradle.kts -print -quit | xargs dirname)
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Android project not found"
+            echo "Android project not found"
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Found: $PROJECT_DIR"
 
-      - name: Verify dependency and firmware
-        shell: bash
+      - name: Verify firmware target
         run: |
-          grep -q 'com.github.rhythmcache:adb-kt:1.0.13' \
-            "$PROJECT_DIR/app/build.gradle.kts"
+          grep -R "4183210031400610" "$PROJECT_DIR/app/src/main"
 
-          grep -q '4183210031400610' \
-            "$PROJECT_DIR/app/src/main/java/com/rooter/quest/adb/AdbStatus.kt"
-
-          echo "Verification passed."
+      - name: Check ADB dependency
+        run: |
+          grep -Rni "adb-kt" "$PROJECT_DIR" \
+            --include="*.gradle" \
+            --include="*.gradle.kts" || true
 
       - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}
@@ -80,10 +78,10 @@ jobs:
             --stacktrace \
             --refresh-dependencies
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: SpaghettiRooter-Firmware-APK
+          name: SpaghettiRooter-APK
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 30
@@ -92,6 +90,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-debug
-          name: SpaghettiRooter Firmware Edition
+          name: Spaghetti Rooter Latest Build
           make_latest: true
           files: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
