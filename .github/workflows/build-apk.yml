@@ -6,7 +6,7 @@ on:
   push:
     paths:
       - '.github/workflows/build-apk.yml'
-      - 'Rooter-0.2.1-source.zip'
+      - 'Spaghetti_Rooter_0.2.3_Restored.zip'
 
 permissions:
   contents: read
