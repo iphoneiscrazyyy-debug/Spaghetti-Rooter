@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -40,6 +42,33 @@ jobs:
           else
             echo "No rooter zip found; using repository contents directly."
           fi
+
+      - name: Patch Gradle for JitPack
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # 1) Add JitPack repository to settings.gradle(.kts)
+          SETTINGS=$(find extracted . -maxdepth 3 -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
+          if [[ -n "$SETTINGS" ]]; then
+            if ! grep -q "jitpack.io" "$SETTINGS"; then
+              if [[ "$SETTINGS" == *.kts ]]; then
+                echo 'maven { url = uri("https://jitpack.io") }' >> "$SETTINGS"
+              else
+                echo "maven { url 'https://jitpack.io' }" >> "$SETTINGS"
+              fi
+              echo "Added JitPack repository to $SETTINGS"
+            fi
+          fi
+
+          # 2) Replace the adb-kt coordinate in all Gradle / version-catalog files
+          find extracted . -type f \( -name "*.gradle" -o -name "*.gradle.kts" -o -name "libs.versions.toml" \) -print0 |
+            while IFS= read -r -d '' file; do
+              if grep -q "io.github.rhythmcache:adb-kt" "$file"; then
+                sed -i 's/io\.github\.rhythmcache:adb-kt:1\.0\.0/com.github.rhythmcache:adb-kt:v1.0.13/g' "$file"
+                echo "Patched adb-kt coordinate in $file"
+              fi
+            done
 
       - name: Locate Gradle project
         id: locate
