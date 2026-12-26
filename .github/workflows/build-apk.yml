@@ -1,9 +1,12 @@
+
 name: Build Spaghetti Rooter APK
 
 on:
+  workflow_dispatch:
   push:
-    branches: [ main ]
-  workflow_dispatch: {}
+    paths:
+      - '.github/workflows/build-apk.yml'
+      - 'Rooter-project.zip'
 
 permissions:
   contents: read
@@ -11,35 +14,124 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout repo
+      - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Unzip project
-        run: |
-          rm -rf Rooter
-          unzip -o -q Rooter-project.zip -d .
-
-      - name: Set up JDK 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Set up Gradle
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Build debug APK
-        working-directory: Rooter
-        run: gradle assembleDebug --stacktrace
+      - name: Setup Android SDK
+        shell: bash
+        run: |
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      - name: Extract project
+        run: unzip -o Rooter-project.zip -d extracted
+
+      - name: Fix libsu dependency
+        shell: bash
+        run: |
+          FILE="extracted/Rooter/app/build.gradle.kts"
+
+          if [ ! -f "$FILE" ]; then
+            echo "ERROR: Gradle file not found: $FILE"
+            exit 1
+          fi
+
+          sed -i 's/5\.3\.1/5.3.0/g' "$FILE"
+
+          if grep -q '5\.3\.1' "$FILE"; then
+            echo "ERROR: libsu 5.3.1 still exists"
+            exit 1
+          fi
+
+          echo "Updated libsu dependencies:"
+          grep -n 'libsu' "$FILE"
+
+      - name: Fix Compose clickable helper
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          file = Path(
+              "extracted/Rooter/app/src/main/java/com/rooter/quest/ui/DashboardScreen.kt"
+          )
+
+          if not file.exists():
+              raise SystemExit(f"ERROR: File not found: {file}")
+
+          source = file.read_text()
+
+          old_helper = """private fun Modifier.clickableSimple(onClick: () -> Unit): Modifier =
+              this.then(androidx.compose.foundation.clickable(onClick = onClick))"""
+
+          new_helper = """private fun Modifier.clickableSimple(onClick: () -> Unit): Modifier =
+              this.clickable(onClick = onClick)"""
+
+          if old_helper in source:
+              source = source.replace(old_helper, new_helper, 1)
+              print("Fixed invalid clickable helper.")
+          elif new_helper in source:
+              print("Clickable helper is already fixed.")
+          else:
+              raise SystemExit(
+                  "ERROR: Could not find the expected clickable helper. "
+                  "Source was not changed."
+              )
+
+          import_line = "import androidx.compose.foundation.clickable"
+
+          if import_line not in source:
+              lines = source.splitlines()
+              package_index = next(
+                  (i for i, line in enumerate(lines)
+                   if line.startswith("package ")),
+                  None
+              )
+
+              if package_index is None:
+                  raise SystemExit("ERROR: Kotlin package declaration not found.")
+
+              lines.insert(package_index + 1, "")
+              lines.insert(package_index + 2, import_line)
+              source = "\n".join(lines) + "\n"
+
+          file.write_text(source)
+
+          check = file.read_text()
+          if new_helper not in check or import_line not in check:
+              raise SystemExit("ERROR: Clickable fix verification failed.")
+
+          print("SUCCESS: Clickable helper and import verified.")
+          PY
+
+      - name: Build APK
+        working-directory: extracted/Rooter
+        run: gradle :app:assembleDebug --stacktrace --refresh-dependencies
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: spaghetti-rooter-debug-apk
-          path: Rooter/app/build/outputs/apk/debug/app-debug.apk
+          name: SpaghettiRooter-APK
+          path: extracted/Rooter/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
