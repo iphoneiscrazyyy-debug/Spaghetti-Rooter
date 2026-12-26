@@ -24,17 +24,30 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Extract source
+      - name: Find source
         run: |
-          unzip -o Rooter-0.2.1-source.zip -d extracted
+          find . -type f -name "*.zip"
+          ZIP=$(find . -type f -iname "*rooter*.zip" | head -n 1)
+
+          if [ -n "$ZIP" ]; then
+            unzip -o "$ZIP" -d extracted
+          fi
 
       - name: Build APK
         run: |
-          cd extracted/Rooter
+          SETTINGS=$(find . -type f \( -name "settings.gradle" -o -name "settings.gradle.kts" \) | head -n 1)
+
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: No Gradle project found!"
+            exit 1
+          fi
+
+          cd "$(dirname "$SETTINGS")"
           gradle :app:assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Rooter-APK
-          path: extracted/Rooter/app/build/outputs/apk/debug/*.apk
+          path: "**/build/outputs/apk/debug/*.apk"
+          if-no-files-found: error
