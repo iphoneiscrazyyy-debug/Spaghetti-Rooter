@@ -1,55 +1,100 @@
 
-name: Build SpaghettiRooter Quest APK
+name: Build Spaghetti Rooter APK
 
 on:
   workflow_dispatch:
   push:
     paths:
-      - 'SpaghettiRooter-Quest-Wireless-ADB.zip'
       - '.github/workflows/build-apk.yml'
+      - 'SpaghettiRooter-Quest-Code-Only-Fix.zip'
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Set up Java
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
 
-      - name: Install SDK
+      - name: Setup Android SDK
+        shell: bash
         run: |
-          sdkmanager "platform-tools" \
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Extract project ZIP
-        run: |
-          unzip -o SpaghettiRooter-Quest-Wireless-ADB.zip -d extracted
-          find extracted -name gradlew -exec chmod +x {} \;
+      - name: Extract project
+        run: unzip -o SpaghettiRooter-Quest-Code-Only-Fix.zip -d extracted
 
-      - name: Find Gradle project
+      - name: Locate Android project
+        shell: bash
         run: |
-          PROJECT_DIR=$(dirname "$(find extracted -name settings.gradle -o -name settings.gradle.kts | head -n 1)")
+          PROJECT_DIR=$(find extracted \( -name settings.gradle.kts -o -name settings.gradle \) -print -quit | xargs dirname)
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: Android Gradle project not found."
+            exit 1
+          fi
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          test -n "$PROJECT_DIR"
+          echo "Found project: $PROJECT_DIR"
+
+      - name: Verify Quest firmware identifier
+        shell: bash
+        run: |
+          if grep -Rni '4183210031400610' "$PROJECT_DIR/app/src"; then
+            echo "Firmware identifier found."
+          else
+            echo "ERROR: Required firmware identifier not found."
+            exit 1
+          fi
+
+      - name: Check for old SuSuki/libsu dependencies
+        shell: bash
+        run: |
+          echo "Checking project for old dependencies..."
+          if grep -RniE 'com\.topjohnwu\.magisk|libsu' \
+            "$PROJECT_DIR" \
+            --include='*.gradle' \
+            --include='*.gradle.kts' \
+            --include='*.kt'; then
+            echo "WARNING: Old root-related references remain."
+          else
+            echo "No old libsu dependencies found."
+          fi
 
       - name: Build APK
-        run: |
-          cd "$PROJECT_DIR"
-          ./gradlew :app:assembleDebug --stacktrace
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle :app:assembleDebug --stacktrace --refresh-dependencies
 
-      - name: Upload APK
+      - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SpaghettiRooter-Quest-APK
-          path: extracted/**/app/build/outputs/apk/debug/*.apk
+          name: SpaghettiRooter-APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publish as a direct-download Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-debug
+          name: Latest debug build
+          make_latest: true
+          files: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
