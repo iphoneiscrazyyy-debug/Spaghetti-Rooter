@@ -44,6 +44,10 @@ jobs:
       - name: Extract source
         run: unzip -o Rooter-0.2.1-source.zip -d extracted
 
+      - name: Fix libsu dependency
+        run: |
+          sed -i 's/5\.3\.1/5.3.0/g' extracted/Rooter/app/build.gradle.kts
+
       - name: Build APK
         working-directory: extracted/Rooter
         run: gradle :app:assembleDebug --stacktrace
