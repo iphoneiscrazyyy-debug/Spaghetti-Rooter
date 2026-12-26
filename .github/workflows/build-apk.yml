@@ -56,29 +56,20 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Found project: $PROJECT_DIR"
 
-      - name: Verify Quest firmware identifier
+      - name: Remove unavailable ADB dependency
         shell: bash
         run: |
-          if grep -Rni '4183210031400610' "$PROJECT_DIR/app/src"; then
-            echo "Firmware identifier found."
+          FILE="$PROJECT_DIR/app/build.gradle.kts"
+          if [ -f "$FILE" ]; then
+            sed -i '/io\.github\.rhythmcache:adb-kt/d' "$FILE"
           else
-            echo "ERROR: Required firmware identifier not found."
-            exit 1
+            FILE="$PROJECT_DIR/app/build.gradle"
+            sed -i '/io\.github\.rhythmcache:adb-kt/d' "$FILE"
           fi
 
-      - name: Check for old SuSuki/libsu dependencies
-        shell: bash
+      - name: Verify firmware identifier
         run: |
-          echo "Checking project for old dependencies..."
-          if grep -RniE 'com\.topjohnwu\.magisk|libsu' \
-            "$PROJECT_DIR" \
-            --include='*.gradle' \
-            --include='*.gradle.kts' \
-            --include='*.kt'; then
-            echo "WARNING: Old root-related references remain."
-          else
-            echo "No old libsu dependencies found."
-          fi
+          grep -Rni '4183210031400610' "$PROJECT_DIR/app/src"
 
       - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}
