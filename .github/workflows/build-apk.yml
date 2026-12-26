@@ -1,22 +1,22 @@
-name: Build Rooter APK
+name: Build Spaghetti Rooter APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    paths:
+      - '.github/workflows/build-apk.yml'
+      - 'Rooter-project.zip'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout source
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -27,105 +27,29 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '8.7'
 
-      - name: Extract source archive
-        shell: bash
-        run: |
-          set -euo pipefail
-          mapfile -d '' zips < <(find . -type f -iname '*rooter*.zip' -print0)
-          if (( ${#zips[@]} > 0 )); then
-            ZIP="${zips[0]}"
-            echo "Found archive: $ZIP"
-            mkdir -p extracted
-            unzip -o "$ZIP" -d extracted
-          else
-            echo "No rooter zip found; using repository contents directly."
-          fi
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Patch adb-kt coordinate
-        shell: bash
-        run: |
-          set -euo pipefail
-          find . -type f \( -name '*.gradle' -o -name '*.gradle.kts' -o -name 'libs.versions.toml' \) -print0 |
-          while IFS= read -r -d '' f; do
-            sed -i 's/io\.github\.rhythmcache:adb-kt/com.github.rhythmcache:adb-kt/g' "$f" || true
-            sed -i -E '/[Aa][Dd][Bb].*[Kk][Tt]|rhythmcache/ s/1\.0\.0/v1.0.13/g' "$f" || true
-          done
-
-      - name: Create init script
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat > "$GITHUB_WORKSPACE/jitpack.init.gradle" <<'EOF'
-          gradle.beforeSettings { settings ->
-              settings.pluginManagement.repositories {
-                  maven { url 'https://jitpack.io' }
-              }
-          }
-
-          gradle.settingsEvaluated { settings ->
-              settings.dependencyResolutionManagement.repositories {
-                  maven { url 'https://jitpack.io' }
-              }
-          }
-
-          gradle.allprojects { project ->
-              project.configurations.configureEach {
-                  resolutionStrategy {
-                      force 'org.jetbrains.kotlin:kotlin-stdlib:1.9.25'
-                      force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.25'
-                      force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.25'
-                      force 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1'
-                      force 'org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.8.1'
-                      force 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
-                  }
-              }
-              project.tasks.matching {
-                  it.class.name == 'org.jetbrains.kotlin.gradle.tasks.KotlinCompile'
-              }.configureEach { t ->
-                  t.kotlinOptions.freeCompilerArgs += ['-Xskip-metadata-version-check']
-              }
-          }
-          EOF
-
-      - name: Locate Gradle project
-        id: locate
-        shell: bash
-        run: |
-          set -euo pipefail
-          SETTINGS=""
-          if [[ -d extracted ]]; then
-            SETTINGS=$(find extracted -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
-          fi
-          if [[ -z "$SETTINGS" ]]; then
-            SETTINGS=$(find . -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
-          fi
-          if [[ -z "$SETTINGS" ]]; then
-            echo "ERROR: No Gradle project found!"
-            exit 1
-          fi
-          PROJECT_DIR=$(dirname "$SETTINGS")
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Using Gradle project at: $PROJECT_DIR"
+      - name: Extract project
+        run: unzip -o Rooter-project.zip -d extracted
 
       - name: Build APK
-        shell: bash
-        working-directory: ${{ steps.locate.outputs.project_dir }}
-        run: |
-          set -euo pipefail
-          INIT="$GITHUB_WORKSPACE/jitpack.init.gradle"
-          if [[ -f ./gradlew ]]; then
-            bash ./gradlew --init-script "$INIT" assembleDebug --stacktrace
-          else
-            gradle --init-script "$INIT" assembleDebug --stacktrace
-          fi
+        working-directory: extracted/Rooter
+        run: gradle :app:assembleDebug --stacktrace --refresh-dependencies
 
-      - name: Upload APK
+      - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Rooter-APK
-          path: |
-            **/build/outputs/apk/debug/*.apk
-            **/build/outputs/apk/*/debug/*.apk
+          name: SpaghettiRooter-APK
+          path: extracted/Rooter/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Publish as a direct-download Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-debug
+          name: Latest debug build
+          make_latest: true
+          files: extracted/Rooter/app/build/outputs/apk/debug/*.apk
