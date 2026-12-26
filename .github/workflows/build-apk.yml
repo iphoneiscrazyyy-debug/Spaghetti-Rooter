@@ -5,7 +5,7 @@ on:
   push:
     paths:
       - '.github/workflows/build-apk.yml'
-      - 'Rooter-project.zip'
+      - 'SpaghettiRooter-wireless-source.zip'
 
 permissions:
   contents: write
@@ -44,95 +44,45 @@ jobs:
             "build-tools;35.0.0"
 
       - name: Extract project
-        run: unzip -o Rooter-project.zip -d extracted
+        run: unzip -o SpaghettiRooter-wireless-source.zip -d extracted
 
-      - name: Fix libsu dependency
+      - name: Locate Android project
         shell: bash
         run: |
-          FILE="extracted/Rooter/app/build.gradle.kts"
+          PROJECT_DIR=$(find extracted -name settings.gradle.kts -o -name settings.gradle | head -n 1 | xargs dirname)
 
-          if [ ! -f "$FILE" ]; then
-            echo "ERROR: Gradle file not found: $FILE"
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: Android Gradle project not found."
             exit 1
           fi
 
-          sed -i 's/5\.3\.1/5.3.0/g' "$FILE"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Found project: $PROJECT_DIR"
 
-          if grep -q '5\.3\.1' "$FILE"; then
-            echo "ERROR: libsu 5.3.1 still exists"
-            exit 1
-          fi
-
-          echo "Updated libsu dependencies:"
-          grep -n 'libsu' "$FILE"
-
-      - name: Fix Compose clickable helper
+      - name: Check for old SuSuki/libsu dependencies
         shell: bash
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
+          echo "Checking project for old dependencies..."
 
-          file = Path(
-              "extracted/Rooter/app/src/main/java/com/rooter/quest/ui/DashboardScreen.kt"
-          )
-
-          if not file.exists():
-              raise SystemExit(f"ERROR: File not found: {file}")
-
-          source = file.read_text()
-
-          old_helper = """private fun Modifier.clickableSimple(onClick: () -> Unit): Modifier =
-              this.then(androidx.compose.foundation.clickable(onClick = onClick))"""
-
-          new_helper = """private fun Modifier.clickableSimple(onClick: () -> Unit): Modifier =
-              this.clickable(onClick = onClick)"""
-
-          if old_helper in source:
-              source = source.replace(old_helper, new_helper, 1)
-              print("Fixed invalid clickable helper.")
-          elif new_helper in source:
-              print("Clickable helper is already fixed.")
-          else:
-              raise SystemExit(
-                  "ERROR: Could not find the expected clickable helper. "
-                  "Source was not changed."
-              )
-
-          import_line = "import androidx.compose.foundation.clickable"
-
-          if import_line not in source:
-              lines = source.splitlines()
-              package_index = next(
-                  (i for i, line in enumerate(lines)
-                   if line.startswith("package ")),
-                  None
-              )
-
-              if package_index is None:
-                  raise SystemExit("ERROR: Kotlin package declaration not found.")
-
-              lines.insert(package_index + 1, "")
-              lines.insert(package_index + 2, import_line)
-              source = "\n".join(lines) + "\n"
-
-          file.write_text(source)
-
-          check = file.read_text()
-          if new_helper not in check or import_line not in check:
-              raise SystemExit("ERROR: Clickable fix verification failed.")
-
-          print("SUCCESS: Clickable helper and import verified.")
-          PY
+          if grep -RniE 'com\.topjohnwu\.magisk|libsu' \
+            "$PROJECT_DIR" \
+            --include='*.gradle' \
+            --include='*.gradle.kts' \
+            --include='*.kt'; then
+            echo "WARNING: Old root-related references remain."
+          else
+            echo "No old libsu dependencies found."
+          fi
 
       - name: Build APK
-        working-directory: extracted/Rooter
+        working-directory: ${{ env.PROJECT_DIR }}
         run: gradle :app:assembleDebug --stacktrace --refresh-dependencies
 
       - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: SpaghettiRooter-APK
-          path: extracted/Rooter/app/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
       - name: Publish as a direct-download Release
@@ -141,4 +91,4 @@ jobs:
           tag_name: latest-debug
           name: Latest debug build
           make_latest: true
-          files: extracted/Rooter/app/build/outputs/apk/debug/*.apk
+          files: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
