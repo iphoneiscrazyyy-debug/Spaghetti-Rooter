@@ -27,7 +27,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.14.4'
+          gradle-version: '8.11.1'
 
       - name: Extract source archive
         shell: bash
@@ -43,45 +43,16 @@ jobs:
             echo "No rooter zip found; using repository contents directly."
           fi
 
-      - name: Patch adb-kt, Kotlin, jvmTarget DSL, and JitPack
+      - name: Patch adb-kt coordinate and JitPack
         shell: bash
         run: |
           set -euo pipefail
-
-          # 1) Maven Central coordinate -> JitPack coordinate
           find . -type f \( -name '*.gradle' -o -name '*.gradle.kts' -o -name 'libs.versions.toml' \) -print0 |
           while IFS= read -r -d '' f; do
             sed -i 's/io\.github\.rhythmcache:adb-kt/com.github.rhythmcache:adb-kt/g' "$f" || true
             sed -i -E '/[Aa][Dd][Bb].*[Kk][Tt]|rhythmcache/ s/1\.0\.0/v1.0.13/g' "$f" || true
           done
 
-          # 2) Kotlin plugin / stdlib / Compose compiler -> 2.4.10
-          find . -type f \( -name '*.gradle' -o -name '*.gradle.kts' -o -name 'libs.versions.toml' \) -print0 |
-          while IFS= read -r -d '' f; do
-            sed -i -E 's/(org\.jetbrains\.kotlin\.(android|jvm|multiplatform|plugin\.compose)["'\'']?\s*\)?\s*version\s*["'\''])[^"'\'']+/\12.4.10/g' "$f" || true
-            sed -i -E 's/(kotlin\("android"\)\s*version\s*["'\''])[^"'\'']+/\12.4.10/g' "$f" || true
-            sed -i -E 's/(kotlin_version\s*=\s*["'\''])[^"'\'']+/\12.4.10/g' "$f" || true
-            sed -i -E 's/(kotlin\s*=\s*["'\''])[0-9.]+["'\'']/\12.4.10"/g' "$f" || true
-            sed -i -E 's/(org\.jetbrains\.kotlin:kotlin-gradle-plugin:)[0-9.]+/\12.4.10/g' "$f" || true
-            sed -i -E 's/(org\.jetbrains\.kotlin:kotlin-stdlib(-jdk7|-jdk8)?:)[0-9.]+/\12.4.10/g' "$f" || true
-            sed -i -E 's/(kotlinCompilerExtensionVersion\s*=\s*["'\''])[^"'\'']+/\12.4.10/g' "$f" || true
-            sed -i -E 's/(kotlinCompilerExtensionVersion\s*=\s*)[0-9.]+/\12.4.10/g' "$f" || true
-          done
-
-          # 3) Migrate legacy jvmTarget String DSL -> JvmTarget enum DSL
-          #    Replaces bare `jvmTarget = "17"` and `jvmTarget.set("17")`
-          #    inside any kotlinOptions / compilerOptions block.
-          find . -type f \( -name '*.gradle' -o -name '*.gradle.kts' \) -print0 |
-          while IFS= read -r -d '' f; do
-            # Quote-string form: jvmTarget = "17"  |  jvmTarget = '17'
-            sed -i -E 's/jvmTarget\s*=\s*["'\'']([0-9]+)["'\'']/jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_\1/g' "$f" || true
-            # .set(...) form: jvmTarget.set("17")  |  jvmTarget.set(JvmTarget.JVM_17) etc.
-            sed -i -E 's/jvmTarget\.set\(\s*["'\'']([0-9]+)["'\'']\s*\)/jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_\1/g' "$f" || true
-            # Legacy .toString() form: jvmTarget = JavaVersion.VERSION_17.toString()
-            sed -i -E 's/jvmTarget\s*=\s*JavaVersion\.VERSION_([0-9]+)\.toString\(\)/jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_\1/g' "$f" || true
-          done
-
-          # 4) JitPack repository via init script
           cat > "$GITHUB_WORKSPACE/jitpack.init.gradle" <<'EOF'
           gradle.settingsEvaluated { settings ->
               settings.dependencyResolutionManagement.repositories {
@@ -89,6 +60,23 @@ jobs:
               }
               settings.pluginManagement.repositories {
                   maven { url 'https://jitpack.io' }
+              }
+          }
+          gradle.allprojects { project ->
+              project.configurations.configureEach {
+                  resolutionStrategy {
+                      force 'org.jetbrains.kotlin:kotlin-stdlib:1.9.25'
+                      force 'org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.25'
+                      force 'org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.25'
+                      force 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1'
+                      force 'org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.8.1'
+                      force 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+                  }
+              }
+              project.tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+                  kotlinOptions {
+                      freeCompilerArgs += ['-Xskip-metadata-version-check']
+                  }
               }
           }
           EOF
