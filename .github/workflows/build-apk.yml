@@ -70,21 +70,42 @@ jobs:
       - name: Fix Compose clickable import
         shell: bash
         run: |
-          FILE="extracted/Rooter/app/src/main/java/com/rooter/quest/ui/DashboardScreen.kt"
+          python3 - <<'PY'
+          from pathlib import Path
 
-          if [ ! -f "$FILE" ]; then
-            echo "ERROR: DashboardScreen.kt not found"
-            exit 1
-          fi
+          file = Path(
+              "extracted/Rooter/app/src/main/java/com/rooter/quest/ui/DashboardScreen.kt"
+          )
 
-          if ! grep -q '^import androidx.compose.foundation.clickable$' "$FILE"; then
-            sed -i '/^package /a\
-\
-import androidx.compose.foundation.clickable' "$FILE"
-          fi
+          if not file.exists():
+              raise SystemExit(f"ERROR: File not found: {file}")
 
-          echo "Checking clickable import:"
-          grep -n 'foundation.clickable' "$FILE"
+          source = file.read_text()
+          import_line = "import androidx.compose.foundation.clickable"
+
+          if import_line not in source:
+              lines = source.splitlines()
+
+              package_index = next(
+                  (i for i, line in enumerate(lines)
+                   if line.startswith("package ")),
+                  None
+              )
+
+              if package_index is None:
+                  raise SystemExit("ERROR: Kotlin package declaration not found")
+
+              lines.insert(package_index + 1, "")
+              lines.insert(package_index + 2, import_line)
+
+              file.write_text("\n".join(lines) + "\n")
+
+          if import_line not in file.read_text():
+              raise SystemExit("ERROR: clickable import was not inserted")
+
+          print("SUCCESS: clickable import verified")
+
+          PY
 
       - name: Build APK
         working-directory: extracted/Rooter
