@@ -50,7 +50,7 @@ jobs:
           find . -type f \( -name '*.gradle' -o -name '*.gradle.kts' -o -name 'libs.versions.toml' \) -print0 |
           while IFS= read -r -d '' f; do
             sed -i 's/io\.github\.rhythmcache:adb-kt/com.github.rhythmcache:adb-kt/g' "$f" || true
-            sed -i -E '/[Aa][Dd][Bb].*[Kk][Tt]|rhythmcache/ s/1\.0\.0/v1.0.13/g' "$f" || true
+            sed -i -E '/[Aa][Dd][Bb].*[Kk][Tt]|rhythmcache/ s/1\.0\.0/v1\.0.13/g' "$f" || true
           done
 
           cat > "$GITHUB_WORKSPACE/jitpack.init.gradle" <<'EOF'
@@ -62,7 +62,11 @@ jobs:
                   maven { url 'https://jitpack.io' }
               }
           }
+
           gradle.allprojects { project ->
+              project.repositories {
+                  maven { url 'https://jitpack.io' }
+              }
               project.configurations.configureEach {
                   resolutionStrategy {
                       force 'org.jetbrains.kotlin:kotlin-stdlib:1.9.25'
@@ -73,10 +77,10 @@ jobs:
                       force 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
                   }
               }
-              project.tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
-                  kotlinOptions {
-                      freeCompilerArgs += ['-Xskip-metadata-version-check']
-                  }
+              project.tasks.matching {
+                  it.class.name == 'org.jetbrains.kotlin.gradle.tasks.KotlinCompile'
+              }.configureEach { t ->
+                  t.kotlinOptions.freeCompilerArgs += ['-Xskip-metadata-version-check']
               }
           }
           EOF
