@@ -30,7 +30,7 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Prepare Android SDK
+      - name: Setup Android SDK
         run: |
           export ANDROID_HOME=/usr/local/lib/android/sdk
           echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
@@ -38,19 +38,15 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platform-tools" \
-            "platforms;android-34" \
-            "build-tools;34.0.0"
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Extract project
         run: unzip -o Rooter-project.zip -d extracted
 
-      - name: Locate Gradle project
-        run: |
-          find extracted -name settings.gradle.kts -o -name settings.gradle
-
       - name: Build APK
         working-directory: extracted/Rooter
-        run: gradle :app:assembleDebug --stacktrace
+        run: gradle :app:assembleDebug --stacktrace --refresh-dependencies
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
