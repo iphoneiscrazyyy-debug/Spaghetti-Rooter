@@ -59,17 +59,20 @@ jobs:
       - name: Remove unavailable ADB dependency
         shell: bash
         run: |
-          FILE="$PROJECT_DIR/app/build.gradle.kts"
-          if [ -f "$FILE" ]; then
-            sed -i '/io\.github\.rhythmcache:adb-kt/d' "$FILE"
-          else
-            FILE="$PROJECT_DIR/app/build.gradle"
-            sed -i '/io\.github\.rhythmcache:adb-kt/d' "$FILE"
-          fi
+          find "$PROJECT_DIR/app" -type f \( -name "build.gradle" -o -name "build.gradle.kts" \) \
+            -exec sed -i '/io\.github\.rhythmcache:adb-kt/d' {} +
 
       - name: Verify firmware identifier
+        shell: bash
         run: |
-          grep -Rni '4183210031400610' "$PROJECT_DIR/app/src"
+          grep -Rni '4183210031400610' "$PROJECT_DIR/app/src" || {
+            echo "ERROR: Firmware identifier not found."
+            exit 1
+          }
+
+      - name: Check Kotlin compilation
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle :app:compileDebugKotlin --stacktrace --info
 
       - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}
