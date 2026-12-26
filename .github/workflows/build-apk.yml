@@ -43,30 +43,34 @@ jobs:
             echo "No rooter zip found; using repository contents directly."
           fi
 
-      - name: Patch adb-kt coordinate and JitPack
+      - name: Patch adb-kt coordinate
         shell: bash
         run: |
           set -euo pipefail
           find . -type f \( -name '*.gradle' -o -name '*.gradle.kts' -o -name 'libs.versions.toml' \) -print0 |
           while IFS= read -r -d '' f; do
             sed -i 's/io\.github\.rhythmcache:adb-kt/com.github.rhythmcache:adb-kt/g' "$f" || true
-            sed -i -E '/[Aa][Dd][Bb].*[Kk][Tt]|rhythmcache/ s/1\.0\.0/v1\.0.13/g' "$f" || true
+            sed -i -E '/[Aa][Dd][Bb].*[Kk][Tt]|rhythmcache/ s/1\.0\.0/v1.0.13/g' "$f" || true
           done
 
+      - name: Create init script
+        shell: bash
+        run: |
+          set -euo pipefail
           cat > "$GITHUB_WORKSPACE/jitpack.init.gradle" <<'EOF'
-          gradle.settingsEvaluated { settings ->
-              settings.dependencyResolutionManagement.repositories {
-                  maven { url 'https://jitpack.io' }
-              }
+          gradle.beforeSettings { settings ->
               settings.pluginManagement.repositories {
                   maven { url 'https://jitpack.io' }
               }
           }
 
-          gradle.allprojects { project ->
-              project.repositories {
+          gradle.settingsEvaluated { settings ->
+              settings.dependencyResolutionManagement.repositories {
                   maven { url 'https://jitpack.io' }
               }
+          }
+
+          gradle.allprojects { project ->
               project.configurations.configureEach {
                   resolutionStrategy {
                       force 'org.jetbrains.kotlin:kotlin-stdlib:1.9.25'
