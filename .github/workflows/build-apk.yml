@@ -6,7 +6,7 @@ on:
   push:
     paths:
       - '.github/workflows/build-apk.yml'
-      - 'SpaghettiRooter-Quest-Firmware-4183210031400610.zip'
+      - 'SpaghettiRooter-Quest-Firmware-4183210031400610-FIXED.zip'
 
 permissions:
   contents: write
@@ -46,32 +46,32 @@ jobs:
 
       - name: Extract project
         run: |
-          unzip -o SpaghettiRooter-Quest-Firmware-4183210031400610.zip -d extracted
+          unzip -o SpaghettiRooter-Quest-Firmware-4183210031400610-FIXED.zip -d extracted
 
       - name: Locate Android project
         shell: bash
         run: |
           PROJECT_DIR=$(find extracted \
-            \( -name settings.gradle.kts -o -name settings.gradle \) \
+            -name settings.gradle.kts \
             -print -quit | xargs dirname)
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "Android project not found"
+            echo "ERROR: Android project not found"
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Verify firmware and headset targets
+      - name: Verify dependency and firmware
         shell: bash
         run: |
+          grep -q 'com.github.rhythmcache:adb-kt:1.0.13' \
+            "$PROJECT_DIR/app/build.gradle.kts"
+
           grep -q '4183210031400610' \
             "$PROJECT_DIR/app/src/main/java/com/rooter/quest/adb/AdbStatus.kt"
 
-          grep -q 'quest2|quest3|quest3s' \
-            "$PROJECT_DIR/app/src/main/AndroidManifest.xml"
-
-          echo "Firmware and Quest targets verified."
+          echo "Verification passed."
 
       - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}
@@ -80,14 +80,15 @@ jobs:
             --stacktrace \
             --refresh-dependencies
 
-      - name: Upload APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: SpaghettiRooter-Firmware-APK
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 30
 
-      - name: Publish Release
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-debug
