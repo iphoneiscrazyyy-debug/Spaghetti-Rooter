@@ -1,57 +1,136 @@
-name: Build Spaghetti Rooter APK
+
+name: Build Gooner Launch Quest 3S APK
 
 on:
-  workflow_dispatch:
   push:
+    branches:
+      - main
+      - master
     paths:
+      - 'Assets/**'
+      - 'Packages/**'
+      - 'ProjectSettings/**'
       - '.github/workflows/build-apk.yml'
-      - 'Rooter-project.zip'
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: goonerlaunch-android-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  build-android-apk:
+    name: Build Android ARM64 APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
 
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - name: Check out source
+        uses: actions/checkout@v7
         with:
-          distribution: temurin
-          java-version: '17'
+          lfs: true
+          persist-credentials: false
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Validate Unity project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -f ProjectSettings/ProjectVersion.txt
+          test -f Packages/manifest.json
+          test -f Assets/GoonerLaunch/Scripts/GoonerLaunchUI.cs
+          test -f Assets/Editor/GoonerLaunchCiBuild.cs
+          test -f Assets/Plugins/Android/AndroidManifest.xml
+          test -f Assets/GoonerLaunch/Art/GoonerLaunchIcon.png
+
+          UNITY_VERSION="$(sed -n 's/^m_EditorVersion: *//p' ProjectSettings/ProjectVersion.txt | head -n 1)"
+
+          if [[ "$UNITY_VERSION" != "2022.3.62f1" ]]; then
+            echo "::error::Incorrect Unity version: $UNITY_VERSION"
+            exit 1
+          fi
+
+          grep -Fq 'namespace GoonerLaunch.CI' Assets/Editor/GoonerLaunchCiBuild.cs
+          grep -Fq 'public static void PerformBuild()' Assets/Editor/GoonerLaunchCiBuild.cs
+          grep -Fq 'AndroidArchitecture.ARM64' Assets/Editor/GoonerLaunchCiBuild.cs
+          grep -Fq 'ScriptingImplementation.IL2CPP' Assets/Editor/GoonerLaunchCiBuild.cs
+
+          mkdir -p build/Android
+
+      - name: Check Unity license secrets
+        shell: bash
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          missing=()
+
+          [[ -n "${UNITY_LICENSE:-}" ]] || missing+=(UNITY_LICENSE)
+          [[ -n "${UNITY_EMAIL:-}" ]] || missing+=(UNITY_EMAIL)
+          [[ -n "${UNITY_PASSWORD:-}" ]] || missing+=(UNITY_PASSWORD)
+
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::Missing secrets: ${missing[*]}"
+            exit 1
+          fi
+
+      - name: Cache Unity Library
+        uses: actions/cache@v5
         with:
-          gradle-version: '8.7'
+          path: Library
+          key: Library-GoonerLaunch-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
+          restore-keys: |
+            Library-GoonerLaunch-Android-
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Build Android APK
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         with:
-          packages: "platform-tools"
+          projectPath: .
+          targetPlatform: Android
+          unityVersion: 2022.3.62f1
+          androidExportType: androidPackage
+          buildMethod: GoonerLaunch.CI.AndroidBuild.PerformBuild
+          manualExit: true
 
-      - name: Extract project
-        run: unzip -o Rooter-project.zip -d extracted
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
 
-      - name: Build APK
-        working-directory: extracted/Rooter
-        run: gradle :app:assembleDebug --stacktrace --refresh-dependencies
+          APK="build/Android/GoonerLaunch-Quest3S-ARM64.apk"
 
-      - name: Upload APK as workflow artifact
-        uses: actions/upload-artifact@v4
+          if [[ ! -s "$APK" ]]; then
+            echo "::error::APK was not generated."
+            find build -type f -print || true
+            exit 1
+          fi
+
+          unzip -tq "$APK"
+
+          if ! unzip -Z1 "$APK" | grep -q '^lib/arm64-v8a/'; then
+            echo "::error::ARM64 libraries missing."
+            exit 1
+          fi
+
+          sha256sum "$APK" > "${APK}.sha256"
+
+          ls -lh "$APK" "${APK}.sha256"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
         with:
-          name: SpaghettiRooter-APK
-          path: extracted/Rooter/app/build/outputs/apk/debug/*.apk
+          name: GoonerLaunch-Quest3S-ARM64-APK
+          path: |
+            build/Android/GoonerLaunch-Quest3S-ARM64.apk
+            build/Android/GoonerLaunch-Quest3S-ARM64.apk.sha256
           if-no-files-found: error
-
-      - name: Publish as a direct-download Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest-debug
-          name: Latest debug build
-          make_latest: true
-          files: extracted/Rooter/app/build/outputs/apk/debug/*.apk
+          retention-days: 30
