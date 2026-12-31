@@ -1,7 +1,7 @@
-
-name: Build Gooner Launch Quest 3S APK
+name: Build ZAKO Launcher Quest 3S APK
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
@@ -11,23 +11,22 @@ on:
       - 'Packages/**'
       - 'ProjectSettings/**'
       - '.github/workflows/build-apk.yml'
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: goonerlaunch-android-${{ github.ref }}
+  group: zako-launcher-android-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build-android-apk:
     name: Build Android ARM64 APK
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
 
     steps:
-      - name: Check out source
+      - name: Check out repository
         uses: actions/checkout@v7
         with:
           lfs: true
@@ -52,51 +51,64 @@ jobs:
             exit 1
           fi
 
-          grep -Fq 'namespace GoonerLaunch.CI' Assets/Editor/GoonerLaunchCiBuild.cs
-          grep -Fq 'public static void PerformBuild()' Assets/Editor/GoonerLaunchCiBuild.cs
-          grep -Fq 'AndroidArchitecture.ARM64' Assets/Editor/GoonerLaunchCiBuild.cs
-          grep -Fq 'ScriptingImplementation.IL2CPP' Assets/Editor/GoonerLaunchCiBuild.cs
+          BUILD_SCRIPT="Assets/Editor/GoonerLaunchCiBuild.cs"
+          UI_SCRIPT="Assets/GoonerLaunch/Scripts/GoonerLaunchUI.cs"
 
-          mkdir -p build/Android
+          grep -Fq "namespace GoonerLaunch.CI" "$BUILD_SCRIPT"
+          grep -Fq "public static class AndroidBuild" "$BUILD_SCRIPT"
+          grep -Fq "public static void PerformBuild()" "$BUILD_SCRIPT"
+          grep -Fq "AndroidArchitecture.ARM64" "$BUILD_SCRIPT"
+          grep -Fq "ScriptingImplementation.IL2CPP" "$BUILD_SCRIPT"
+          grep -Fq "com.playgilla.gilla" "$UI_SCRIPT"
+          grep -Fq "getLaunchIntentForPackage" "$UI_SCRIPT"
+          grep -Fq "Latest version!" "$UI_SCRIPT"
 
-      - name: Check Unity license secrets
+          echo "Project validation successful."
+
+      - name: Check Unity license
         shell: bash
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
         run: |
           set -euo pipefail
 
           missing=()
 
-          [[ -n "${UNITY_LICENSE:-}" ]] || missing+=(UNITY_LICENSE)
           [[ -n "${UNITY_EMAIL:-}" ]] || missing+=(UNITY_EMAIL)
           [[ -n "${UNITY_PASSWORD:-}" ]] || missing+=(UNITY_PASSWORD)
+
+          if [[ -z "${UNITY_LICENSE:-}" && -z "${UNITY_SERIAL:-}" ]]; then
+            missing+=("UNITY_LICENSE or UNITY_SERIAL")
+          fi
 
           if (( ${#missing[@]} > 0 )); then
             echo "::error::Missing secrets: ${missing[*]}"
             exit 1
           fi
 
+          echo "Unity license secrets detected."
+
       - name: Cache Unity Library
         uses: actions/cache@v5
         with:
           path: Library
-          key: Library-GoonerLaunch-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
+          key: Library-ZAKO-Android-2022.3.62f1-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
           restore-keys: |
-            Library-GoonerLaunch-Android-
+            Library-ZAKO-Android-2022.3.62f1-
 
-      - name: Build Android APK
+      - name: Build APK with Unity
         uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
         with:
           projectPath: .
           targetPlatform: Android
-          unityVersion: 2022.3.62f1
           androidExportType: androidPackage
           buildMethod: GoonerLaunch.CI.AndroidBuild.PerformBuild
           manualExit: true
@@ -110,25 +122,25 @@ jobs:
 
           if [[ ! -s "$APK" ]]; then
             echo "::error::APK was not generated."
-            find build -type f -print || true
+            find build -maxdepth 5 -type f -print || true
             exit 1
           fi
 
           unzip -tq "$APK"
 
-          if ! unzip -Z1 "$APK" | grep -q '^lib/arm64-v8a/'; then
+          if ! unzip -Z1 "$APK" | grep -Eq '^lib/arm64-v8a/[^/]+\.so$'; then
             echo "::error::ARM64 libraries missing."
             exit 1
           fi
 
           sha256sum "$APK" > "${APK}.sha256"
 
-          ls -lh "$APK" "${APK}.sha256"
+          echo "APK successfully verified."
 
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: GoonerLaunch-Quest3S-ARM64-APK
+          name: ZAKO-Launcher-Quest3S-ARM64-APK
           path: |
             build/Android/GoonerLaunch-Quest3S-ARM64.apk
             build/Android/GoonerLaunch-Quest3S-ARM64.apk.sha256
