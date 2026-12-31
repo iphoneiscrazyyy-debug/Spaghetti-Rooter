@@ -1,4 +1,4 @@
-name: Build ZAKO Launcher Quest 3S APK
+name: Build ZAKO Launcher APK
 
 on:
   workflow_dispatch:
@@ -7,142 +7,90 @@ on:
       - main
       - master
     paths:
-      - 'Assets/**'
-      - 'Packages/**'
-      - 'ProjectSettings/**'
+      - 'android/**'
       - '.github/workflows/build-apk.yml'
 
 permissions:
   contents: read
 
-concurrency:
-  group: zako-launcher-android-${{ github.ref }}
-  cancel-in-progress: true
+env:
+  ANDROID_PROJECT_DIR: android
+  APP_ID: com.thegoonersquad.goonerlaunch
 
 jobs:
-  build-android-apk:
-    name: Build Android ARM64 APK
+  build:
+    name: Build Quest 3S APK
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
 
     steps:
-      - name: Check out repository
+      - name: Checkout
         uses: actions/checkout@v7
-        with:
-          lfs: true
-          persist-credentials: false
 
-      - name: Validate Unity project
-        shell: bash
+      - name: Install Java 11
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '11'
+
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android dependencies
+        run: |
+          sdkmanager --install \
+            "platforms;android-32" \
+            "build-tools;32.0.0" \
+            "ndk;23.1.7779620"
+
+      - name: Validate Gradle project
         run: |
           set -euo pipefail
 
-          test -f ProjectSettings/ProjectVersion.txt
-          test -f Packages/manifest.json
-          test -f Assets/GoonerLaunch/Scripts/GoonerLaunchUI.cs
-          test -f Assets/Editor/GoonerLaunchCiBuild.cs
-          test -f Assets/Plugins/Android/AndroidManifest.xml
-          test -f Assets/GoonerLaunch/Art/GoonerLaunchIcon.png
+          test -f android/gradlew
+          test -f android/settings.gradle
+          test -f android/build.gradle
+          test -f android/launcher/build.gradle
+          test -f android/unityLibrary/build.gradle
 
-          UNITY_VERSION="$(sed -n 's/^m_EditorVersion: *//p' ProjectSettings/ProjectVersion.txt | head -n 1)"
+          chmod +x android/gradlew
 
-          if [[ "$UNITY_VERSION" != "2022.3.62f1" ]]; then
-            echo "::error::Incorrect Unity version: $UNITY_VERSION"
-            exit 1
-          fi
+          grep -Rqs "$APP_ID" android/launcher
+          grep -Rqs "arm64-v8a" android/launcher android/unityLibrary
 
-          BUILD_SCRIPT="Assets/Editor/GoonerLaunchCiBuild.cs"
-          UI_SCRIPT="Assets/GoonerLaunch/Scripts/GoonerLaunchUI.cs"
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
 
-          grep -Fq "namespace GoonerLaunch.CI" "$BUILD_SCRIPT"
-          grep -Fq "public static class AndroidBuild" "$BUILD_SCRIPT"
-          grep -Fq "public static void PerformBuild()" "$BUILD_SCRIPT"
-          grep -Fq "AndroidArchitecture.ARM64" "$BUILD_SCRIPT"
-          grep -Fq "ScriptingImplementation.IL2CPP" "$BUILD_SCRIPT"
-          grep -Fq "com.playgilla.gilla" "$UI_SCRIPT"
-          grep -Fq "getLaunchIntentForPackage" "$UI_SCRIPT"
-          grep -Fq "Latest version!" "$UI_SCRIPT"
-
-          echo "Project validation successful."
-
-      - name: Check Unity license
-        shell: bash
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+      - name: Build APK
         run: |
-          set -euo pipefail
-
-          missing=()
-
-          [[ -n "${UNITY_EMAIL:-}" ]] || missing+=(UNITY_EMAIL)
-          [[ -n "${UNITY_PASSWORD:-}" ]] || missing+=(UNITY_PASSWORD)
-
-          if [[ -z "${UNITY_LICENSE:-}" && -z "${UNITY_SERIAL:-}" ]]; then
-            missing+=("UNITY_LICENSE or UNITY_SERIAL")
-          fi
-
-          if (( ${#missing[@]} > 0 )); then
-            echo "::error::Missing secrets: ${missing[*]}"
-            exit 1
-          fi
-
-          echo "Unity license secrets detected."
-
-      - name: Cache Unity Library
-        uses: actions/cache@v5
-        with:
-          path: Library
-          key: Library-ZAKO-Android-2022.3.62f1-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
-          restore-keys: |
-            Library-ZAKO-Android-2022.3.62f1-
-
-      - name: Build APK with Unity
-        uses: game-ci/unity-builder@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
-        with:
-          projectPath: .
-          targetPlatform: Android
-          androidExportType: androidPackage
-          buildMethod: GoonerLaunch.CI.AndroidBuild.PerformBuild
-          manualExit: true
+          cd android
+          ./gradlew --no-daemon --stacktrace \
+            :launcher:assembleDebug
 
       - name: Verify APK
-        shell: bash
         run: |
           set -euo pipefail
 
-          APK="build/Android/GoonerLaunch-Quest3S-ARM64.apk"
+          APK=$(find android/launcher/build/outputs/apk/debug \
+            -name "*.apk" -type f | head -n 1)
 
-          if [[ ! -s "$APK" ]]; then
-            echo "::error::APK was not generated."
-            find build -maxdepth 5 -type f -print || true
-            exit 1
-          fi
+          test -n "$APK"
+          test -s "$APK"
 
-          unzip -tq "$APK"
+          $ANDROID_HOME/build-tools/32.0.0/aapt \
+            dump badging "$APK" | grep "$APP_ID"
 
-          if ! unzip -Z1 "$APK" | grep -Eq '^lib/arm64-v8a/[^/]+\.so$'; then
-            echo "::error::ARM64 libraries missing."
-            exit 1
-          fi
+          unzip -Z1 "$APK" | grep "lib/arm64-v8a/"
 
-          sha256sum "$APK" > "${APK}.sha256"
-
-          echo "APK successfully verified."
+          mkdir -p artifacts
+          cp "$APK" artifacts/ZAKO-Launcher-Quest3S.apk
+          sha256sum artifacts/ZAKO-Launcher-Quest3S.apk \
+            > artifacts/ZAKO-Launcher-Quest3S.apk.sha256
 
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: ZAKO-Launcher-Quest3S-ARM64-APK
-          path: |
-            build/Android/GoonerLaunch-Quest3S-ARM64.apk
-            build/Android/GoonerLaunch-Quest3S-ARM64.apk.sha256
+          name: ZAKO-Launcher-Quest3S-APK
+          path: artifacts/*
           if-no-files-found: error
           retention-days: 30
