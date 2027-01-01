@@ -43,6 +43,13 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Debug repo tree
+        run: |
+          echo "Repo root:"
+          ls -la
+          echo "Full tree (depth 4):"
+          find . -maxdepth 4 -not -path '*/.git/*'
+
       - name: Check native Gradle project
         run: |
           set -euo pipefail
