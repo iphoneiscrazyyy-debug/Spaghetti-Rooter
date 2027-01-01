@@ -5,7 +5,7 @@ on:
   push:
     branches: [main, master]
     paths:
-      - 'ZAKO-Gradle/**'
+      - 'ZAKO_Launcher_Build_APK_YML_Fixed.zip'
       - '.github/workflows/build-apk.yml'
 
 permissions:
@@ -14,6 +14,9 @@ permissions:
 concurrency:
   group: zako-launcher-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  PROJECT_DIR: extracted/ZAKO-Gradle
 
 jobs:
   build:
@@ -43,29 +46,35 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Extract project
+        run: |
+          set -euo pipefail
+          test -f ZAKO_Launcher_Build_APK_YML_Fixed.zip
+          unzip -o ZAKO_Launcher_Build_APK_YML_Fixed.zip -d extracted
+
       - name: Debug repo tree
         run: |
           echo "Repo root:"
           ls -la
-          echo "Full tree (depth 4):"
-          find . -maxdepth 4 -not -path '*/.git/*'
+          echo "Extracted tree (depth 4):"
+          find extracted -maxdepth 4
 
       - name: Check native Gradle project
         run: |
           set -euo pipefail
-          test -f ZAKO-Gradle/settings.gradle.kts
-          test -f ZAKO-Gradle/build.gradle.kts
-          test -f ZAKO-Gradle/app/build.gradle.kts
-          test -f ZAKO-Gradle/app/src/main/AndroidManifest.xml
+          test -f "$PROJECT_DIR/settings.gradle.kts"
+          test -f "$PROJECT_DIR/build.gradle.kts"
+          test -f "$PROJECT_DIR/app/build.gradle.kts"
+          test -f "$PROJECT_DIR/app/src/main/AndroidManifest.xml"
 
       - name: Build debug APK
-        working-directory: ZAKO-Gradle
+        working-directory: ${{ env.PROJECT_DIR }}
         run: gradle --no-daemon :app:assembleDebug --stacktrace
 
       - name: Verify APK and create checksum
         run: |
           set -euo pipefail
-          APK="ZAKO-Gradle/app/build/outputs/apk/debug/app-debug.apk"
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
           unzip -tq "$APK"
           "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.thegoonersquad.goonerlaunch'"
@@ -77,8 +86,8 @@ jobs:
         with:
           name: ZAKO-Launcher-Quest3S-APK
           path: |
-            ZAKO-Gradle/app/build/outputs/apk/debug/app-debug.apk
-            ZAKO-Gradle/app/build/outputs/apk/debug/app-debug.apk.sha256
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
           retention-days: 30
 
@@ -89,6 +98,6 @@ jobs:
           name: ZAKO Launcher Quest 3S Build ${{ github.run_number }}
           body: Automated ZAKO Launcher Quest 3S APK build.
           files: |
-            ZAKO-Gradle/app/build/outputs/apk/debug/app-debug.apk
-            ZAKO-Gradle/app/build/outputs/apk/debug/app-debug.apk.sha256
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+            ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk.sha256
           fail_on_unmatched_files: true
